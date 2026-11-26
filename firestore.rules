@@ -1,0 +1,145 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'username', 'preferredModel', 'theme', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'username', 'photoUrl', 'preferredModel', 'theme', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3 && data.email.size() <= 320
+        && data.username is string
+        && data.username.size() >= 2 && data.username.size() <= 40
+        && data.username.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000))
+        && data.preferredModel in [
+          'gemini-4-hydrogen',
+          'gemini-3.1-flash-lite',
+          'gemini-4-neon',
+          'gemini-4-carbon'
+        ]
+        && data.theme in ['dark', 'light']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudioSnapshot(data, userId) {
+      return data.keys().hasAll(['uid', 'type', 'title', 'summary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'type', 'title', 'summary', 'model', 'tags', 'metadata', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.type in ['3d_preset', 'image_prompt', 'voice_note', 'chat_note']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.summary is string && data.summary.size() <= 2000
+        && (!('model' in data) || (data.model is string && data.model.size() <= 64))
+        && (!('tags' in data) || (
+          data.tags is list
+          && data.tags.size() <= 8
+          && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 32))
+        ))
+        && (!('metadata' in data) || (data.metadata is map && data.metadata.size() <= 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection probe document used only for offline detection
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'username', 'photoUrl', 'preferredModel', 'theme', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      match /studioSnapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(snapshotId)
+          && isVerifiedOwner(userId)
+          && isValidStudioSnapshot(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(snapshotId)
+          && isVerifiedOwner(userId)
+          && isValidStudioSnapshot(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'title', 'summary', 'model', 'tags', 'metadata', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(snapshotId) && isVerifiedOwner(userId);
+      }
+    }
+  }
+}

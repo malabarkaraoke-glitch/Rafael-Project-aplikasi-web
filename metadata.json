@@ -1,0 +1,6 @@
+{
+  "name": "NexCode Studio",
+  "description": "AI-powered Roblox Luau Developer & Cloud Coding Workspace with RAG, Script Vault, Monaco Editor, and Owner SaaS Dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
